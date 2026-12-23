@@ -2696,6 +2696,7 @@ apr_status_t command_EXEC(command_t * self, worker_t * worker,
                           char *data, apr_pool_t *ptmp) {
   char *copy;
   apr_status_t status;
+  apr_pool_t *pool;
   apr_procattr_t *attr;
   bufreader_t *br;
   const char *progname;
@@ -2730,43 +2731,54 @@ apr_status_t command_EXEC(command_t * self, worker_t * worker,
     return APR_EGENERAL;
   }
   
-  if ((status = apr_procattr_create(&attr, worker->pbody)) != APR_SUCCESS) {
+  if ((status = HT_POOL_CREATE(&pool)) != APR_SUCCESS) {
+    return status;
+  }
+
+  if ((status = apr_procattr_create(&attr, pool)) != APR_SUCCESS) {
+    apr_pool_destroy(pool);
     return status;
   }
 
   if ((status = apr_procattr_cmdtype_set(attr, APR_SHELLCMD_ENV)) != APR_SUCCESS) {
+    apr_pool_destroy(pool);
     return status;
   }
 
   if ((status = apr_procattr_detach_set(attr, 0)) != APR_SUCCESS) {
+    apr_pool_destroy(pool);
     return status;
   }
 
   if ((status = apr_procattr_error_check_set(attr, 1)) != APR_SUCCESS) {
+    apr_pool_destroy(pool);
     return status;
   }
 
-  if ((status = apr_procattr_child_errfn_set(attr, child_errfn)) 
+  if ((status = apr_procattr_child_errfn_set(attr, child_errfn))
       != APR_SUCCESS) {
-    return status;
-  }
-
-  if ((status = apr_procattr_io_set(attr,  APR_FULL_BLOCK, APR_FULL_BLOCK,
-				    APR_NO_PIPE))
-      != APR_SUCCESS) {
+    apr_pool_destroy(pool);
     return status;
   }
 
   {
-    apr_pool_t *pool;
-    apr_proc_t *proc;
+    apr_proc_t *proc = apr_pcalloc(pool, sizeof(*proc));
+    apr_thread_mutex_t *exec_mutex = worker->global->exec_mutex;
 
-    HT_POOL_CREATE(&pool);
-    proc = apr_pcalloc(pool, sizeof(*proc));
-    if ((status = apr_proc_create(proc, progname, args, NULL, attr,
-            worker->pbody)) != APR_SUCCESS) {
-      goto exit;
+    /* APR leaves child pipe ends inheritable until apr_proc_create closes
+     * them in the parent. Keep other commands from spawning in that window. */
+    lock(exec_mutex);
+    status = apr_procattr_io_set(attr, APR_FULL_BLOCK, APR_FULL_BLOCK,
+                                APR_NO_PIPE);
+    if (status == APR_SUCCESS) {
+      status = apr_proc_create(proc, progname, args, NULL, attr, pool);
     }
+    if (status != APR_SUCCESS) {
+      apr_pool_destroy(pool);
+      unlock(exec_mutex);
+      return status;
+    }
+    unlock(exec_mutex);
 
     if (flags & FLAGS_PIPE) {
       worker_log(worker, LOG_DEBUG, "write stdout to http: %s", progname);

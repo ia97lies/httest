@@ -1272,6 +1272,13 @@ static apr_status_t global_new(global_t **global, store_t *vars,
     return status;
   }
 
+  if ((status = apr_thread_mutex_create(&(*global)->exec_mutex,
+                                        APR_THREAD_MUTEX_DEFAULT,
+                                        p)) != APR_SUCCESS) {
+    apr_file_printf(err, "\nGlobal creation: could not create exec mutex");
+    return status;
+  }
+
   (*global)->state = GLOBAL_STATE_NONE;
   (*global)->socktmo = 300000000;
 
