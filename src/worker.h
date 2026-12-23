@@ -187,6 +187,7 @@ struct global_s {
   int groups;
   apr_thread_mutex_t *sync_mutex;
   apr_thread_mutex_t *mutex;
+  apr_thread_mutex_t *exec_mutex;
   int line_nr;
 #define GLOBAL_STATE_NONE   0
 #define GLOBAL_STATE_CLIENT 1
